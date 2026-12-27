@@ -2,6 +2,8 @@
 
 Zamonaviy o‘quv markazlari, xususiy maktablar va IT-akademiyalar uchun to‘liq avtomatlashtirilgan boshqaruv platformasi.
 
+**Deploy:** Netlify + Firebase — [server/NETLIFY-FIREBASE.md](server/NETLIFY-FIREBASE.md)
+
 ---
 
 ## 🌟 Asosiy Imkoniyatlar

@@ -1,0 +1,32 @@
+# Eski PostgreSQL bazasini Firebase'ga ko'chirish. Faqat qo'lda ishga tushiriladi (Actions → Run workflow).
+# Tartib: server/NETLIFY-FIREBASE.md, 3-qadam.
+name: Copy data to Firebase
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copy-to-firestore
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: edyuz-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: edyuz-backend/package-lock.json
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run copy:firestore
+        env:
+          DATABASE_URL: ${{ secrets.OLD_DATABASE_URL }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

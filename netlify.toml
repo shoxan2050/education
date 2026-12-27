@@ -18,6 +18,8 @@
 
 [build.environment]
   NODE_VERSION = "22"
+  # Telefon maxfiy emas va kodda namuna sifatida uchraydi: Netlify maxfiy qiymat qidiruvi deploy'ni to'xtatib qo'ymasin
+  SECRETS_SCAN_OMIT_KEYS = "SUPERADMIN_PHONE"
 
 [functions]
   directory = "../edyuz-backend/netlify/functions"
