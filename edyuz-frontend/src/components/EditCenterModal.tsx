@@ -3,6 +3,8 @@
 import { useRef, useState } from 'react';
 import { ImagePlus, Trash2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { formatCardNumber, isCardNumberValid } from '@/lib/card';
+import PaymentCardFields from '@/components/PaymentCardFields';
 
 // Rasmni brauzerda 256×256 gacha kichraytirib, data URL qilib beradi (bazaga yengil saqlanishi uchun)
 function resizeImage(file: File, size = 256): Promise<string> {
@@ -39,6 +41,8 @@ export default function EditCenterModal({
 }) {
   const [name, setName] = useState<string>(center.name || '');
   const [logo, setLogo] = useState<string | null>(center.logoUrl || null);
+  const [cardNumber, setCardNumber] = useState<string>(formatCardNumber(center.paymentCardNumber || ''));
+  const [cardHolder, setCardHolder] = useState<string>(center.paymentCardHolder || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -59,12 +63,18 @@ export default function EditCenterModal({
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (name.trim().length < 2) return setError('Nom kamida 2 harf bo‘lsin');
+    if (!isCardNumberValid(cardNumber)) return setError('Karta raqami 16 ta raqamdan iborat bo‘lsin');
     setBusy(true);
     setError('');
     try {
       await apiFetch(`/centers/${center.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ name: name.trim(), logoUrl: logo }),
+        body: JSON.stringify({
+          name: name.trim(),
+          logoUrl: logo,
+          paymentCardNumber: cardNumber || null,
+          paymentCardHolder: cardHolder.trim() || null,
+        }),
       });
       onSaved();
     } catch (err: any) {
@@ -83,7 +93,7 @@ export default function EditCenterModal({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900">O‘quv markazini tahrirlash</h2>
-            <p className="text-xs text-slate-500 mt-0.5">Nomi va profil rasmi</p>
+            <p className="text-xs text-slate-500 mt-0.5">Nomi, profil rasmi va to‘lov kartasi</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Yopish" className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100">
             <X size={18} />
@@ -129,6 +139,13 @@ export default function EditCenterModal({
             className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900"
           />
         </label>
+
+        <PaymentCardFields
+          number={cardNumber}
+          holder={cardHolder}
+          onNumberChange={setCardNumber}
+          onHolderChange={setCardHolder}
+        />
 
         {error && <p className="text-sm text-rose-600">{error}</p>}
 

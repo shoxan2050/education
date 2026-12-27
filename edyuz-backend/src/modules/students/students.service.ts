@@ -365,6 +365,8 @@ export class StudentsService {
           take: 10,
         },
         certificates: { orderBy: { issuedAt: 'desc' } },
+        // Portal o'quvchining o'z markazi to'lov kartasini ko'rsatadi
+        center: { select: { name: true, paymentCardNumber: true, paymentCardHolder: true } },
       },
     });
 

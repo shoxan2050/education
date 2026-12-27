@@ -53,6 +53,9 @@ model Center {
   trialEndsAt        DateTime? @map("trial_ends_at")
   subscriptionStatus String   @default("trial") @map("subscription_status") @db.VarChar(20) // 'trial', 'active', 'expired'
   logoUrl            String?  @map("logo_url") @db.Text // markaz profil rasmi (kichraytirilgan data:image/...)
+  // Ota-onalar portalida ko'rsatiladigan to'lov kartasi (null — markaz hali kiritmagan)
+  paymentCardNumber  String?  @map("payment_card_number") @db.VarChar(16)
+  paymentCardHolder  String?  @map("payment_card_holder") @db.VarChar(100)
 
   users    User[]
   courses  Course[]
