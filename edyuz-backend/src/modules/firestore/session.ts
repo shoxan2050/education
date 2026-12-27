@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { DocumentSnapshot, FieldPath, Firestore, Query, Transaction } from '@google-cloud/firestore';
+import { Bucket, bumpVersion, ReadCache } from './cache';
 import { decodeRow, encodeRow, Row } from './codec';
 import { docIdOf, modelInfo, ModelInfo, MODELS, SEQ_KEY } from './schema';
 import { asList, Clause, compare, matches, pushdown, relationsIn } from './where';
@@ -9,8 +10,11 @@ export const dbError = (code: string, message: string) =>
 
 /** Firestore bitta so'rovda "in" uchun ko'pi bilan 30 ta qiymat qabul qiladi */
 const MAX_IN = 30;
-const UNIQUE = '_unique';
-const FIRST_ATTENDANCE = '_first_attendance';
+export const UNIQUE = '_unique';
+export const FIRST_ATTENDANCE = '_first_attendance';
+
+/** Yagona maydon (telefon, sertifikat raqami ...) egasi yoziladigan hujjat ID si */
+export const uniqueKey = (m: ModelInfo, field: string, value: any) => encodeURIComponent(`${m.name}.${field}:${value}`);
 
 const chunk = <T>(arr: T[], size: number): T[][] => {
   const out: T[][] = [];
@@ -22,6 +26,12 @@ export interface FetchOptions {
   orderBy?: any;
   skip?: number;
   take?: number;
+}
+
+interface Lookup {
+  q: Query;
+  /** Kesh kaliti: kolleksiya nomi bilan boshlanadi */
+  key: string;
 }
 
 interface Write {
@@ -43,7 +53,32 @@ export class Session {
   constructor(
     readonly db: Firestore,
     private readonly tx?: Transaction,
+    /** Faqat tranzaksiyadan tashqari o'qishlarda ishlatiladi */
+    private readonly shared?: ReadCache,
   ) {}
+
+  private buckets = new Map<string, Promise<Bucket>>();
+  private bucket(collection: string): Promise<Bucket> {
+    if (!this.buckets.has(collection)) this.buckets.set(collection, this.shared.open(collection));
+    return this.buckets.get(collection);
+  }
+
+  /** So'rov natijasi: tranzaksiyada to'g'ridan-to'g'ri, aks holda umumiy kesh orqali */
+  private async fetch({ q, key }: Lookup): Promise<DocumentSnapshot[]> {
+    if (this.tx) return (await this.tx.get(q)).docs;
+    if (!this.shared) return (await q.get()).docs;
+    return (await this.bucket(key.split('|', 1)[0])).query(key, async () => (await q.get()).docs);
+  }
+
+  private async fetchDocs(collection: string, ids: string[]): Promise<DocumentSnapshot[]> {
+    const refs = (list: string[]) => list.map((id) => this.db.collection(collection).doc(id));
+    if (this.tx) return this.tx.getAll(...refs(ids));
+    if (!this.shared) return this.db.getAll(...refs(ids));
+    const b = await this.bucket(collection);
+    const missing = ids.filter((id) => !b.docs.has(id));
+    if (missing.length) for (const s of await this.db.getAll(...refs(missing))) b.docs.set(s.id, s);
+    return ids.map((id) => b.docs.get(id));
+  }
 
   private path(m: ModelInfo, id: string) {
     return `${m.collection}/${id}`;
@@ -56,9 +91,7 @@ export class Session {
     const missing = wanted.filter((id) => !this.writes.has(this.path(m, id)) && !this.cache.has(this.path(m, id)));
     await Promise.all(
       chunk(missing, 300).map(async (part) => {
-        const refs = part.map((id) => this.db.collection(m.collection).doc(id));
-        const snaps: DocumentSnapshot[] = this.tx ? await this.tx.getAll(...refs) : await this.db.getAll(...refs);
-        for (const s of snaps) this.cache.set(this.path(m, s.id), s.exists ? decodeRow(m, s.data()) : null);
+        for (const s of await this.fetchDocs(m.collection, part)) this.cache.set(this.path(m, s.id), s.exists ? decodeRow(m, s.data()) : null);
       }),
     );
     const out = new Map<string, Row>();
@@ -70,10 +103,9 @@ export class Session {
     return out;
   }
 
-  private async run(m: ModelInfo, q: Query): Promise<Map<string, Row>> {
-    const snap = this.tx ? await this.tx.get(q) : await q.get();
+  private async run(m: ModelInfo, lookup: Lookup): Promise<Map<string, Row>> {
     const out = new Map<string, Row>();
-    for (const d of snap.docs) {
+    for (const d of await this.fetch(lookup)) {
       const row = decodeRow(m, d.data());
       out.set(d.id, row);
       this.cache.set(this.path(m, d.id), row);
@@ -82,19 +114,21 @@ export class Session {
   }
 
   /** "==" va ko'pi bilan bitta katta "in" ro'yxatidan iborat so'rovlar */
-  private queries(m: ModelInfo, clauses: Clause[]): Query[] {
-    let base: Query = this.db.collection(m.collection);
-    for (const c of clauses) if (c.values.length === 1) base = base.where(c.field, '==', c.values[0]);
+  private queries(m: ModelInfo, clauses: Clause[]): Lookup[] {
+    let base: Lookup = { q: this.db.collection(m.collection), key: m.collection };
+    const add = (l: Lookup, field: string, values: any[]): Lookup => ({
+      q: values.length === 1 ? l.q.where(field, '==', values[0]) : l.q.where(field, 'in', values),
+      key: `${l.key}|${field}:${JSON.stringify(values)}`,
+    });
+    for (const c of clauses) if (c.values.length === 1) base = add(base, c.field, c.values);
     const lists = clauses.filter((c) => c.values.length > 1).sort((a, b) => a.values.length - b.values.length);
     if (!lists.length) return [base];
     const [small, big] = lists;
     // Ikki ro'yxat ko'paytmasi 30 dan oshmasligi kerak; kichigi ham katta bo'lsa u xotirada tekshiriladi
     if (big && small.values.length <= 6) {
-      return chunk(big.values, Math.floor(MAX_IN / small.values.length)).map((v) =>
-        base.where(small.field, 'in', small.values).where(big.field, 'in', v),
-      );
+      return chunk(big.values, Math.floor(MAX_IN / small.values.length)).map((v) => add(add(base, small.field, small.values), big.field, v));
     }
-    return chunk(small.values, MAX_IN).map((v) => base.where(small.field, 'in', v));
+    return chunk(small.values, MAX_IN).map((v) => add(base, small.field, v));
   }
 
   async find(m: ModelInfo, where: any, opts: FetchOptions = {}): Promise<Row[]> {
@@ -212,7 +246,7 @@ export class Session {
     // Barcha shartlar Firestore'da bajarilsa, hujjatlar o'qilmaydi (har 1000 ta yozuvga 1 ta o'qish hisoblanadi)
     const exact = !this.tx && keys.every(([k, v]) => m.fields.has(k) && v !== null && (typeof v !== 'object' || v instanceof Date));
     if (!exact) return (await this.find(m, where)).length;
-    const parts = await Promise.all(this.queries(m, clauses).map(async (q) => (await q.count().get()).data().count));
+    const parts = await Promise.all(this.queries(m, clauses).map(async ({ q }) => (await q.count().get()).data().count));
     return parts.reduce((a, b) => a + b, 0);
   }
 
@@ -224,10 +258,6 @@ export class Session {
     this.writes.set(p, { model: m, before: old ? old.before : before, after });
   }
 
-  private uniqueKey(m: ModelInfo, field: string, value: any) {
-    return encodeURIComponent(`${m.name}.${field}:${value}`);
-  }
-
   private async claimUniques(m: ModelInfo, id: string, before: Row | null, after: Row | null) {
     for (const f of m.fields.values()) {
       if (!f.isUnique) continue;
@@ -235,7 +265,7 @@ export class Session {
       const next = after?.[f.name] ?? null;
       if (old === next) continue;
       if (next !== null) {
-        const key = this.uniqueKey(m, f.name, next);
+        const key = uniqueKey(m, f.name, next);
         let owner = this.uniques.get(key);
         if (!this.uniques.has(key)) {
           const s = await this.tx.get(this.db.collection(UNIQUE).doc(key));
@@ -244,7 +274,7 @@ export class Session {
         if (owner && owner !== id) throw dbError('P2002', `Unique constraint failed on ${m.name}.${f.name}`);
         this.uniques.set(key, id);
       }
-      if (old !== null) this.uniques.set(this.uniqueKey(m, f.name, old), null);
+      if (old !== null) this.uniques.set(uniqueKey(m, f.name, old), null);
     }
   }
 
@@ -306,10 +336,10 @@ export class Session {
     const clauses = pushdown(m, where);
     if (clauses.some((c) => !c.values.length)) return [];
     const parts = await Promise.all(
-      this.queries({ ...m, collection: FIRST_ATTENDANCE }, clauses).map((q) => (this.tx ? this.tx.get(q) : q.get())),
+      this.queries({ ...m, collection: FIRST_ATTENDANCE }, clauses).map((l) => this.fetch(l)),
     );
     return parts
-      .flatMap((s) => s.docs.map((d) => ({ groupId: d.get('groupId'), studentId: d.get('studentId'), date: d.get('date').toDate() })))
+      .flatMap((docs) => docs.map((d) => ({ groupId: d.get('groupId'), studentId: d.get('studentId'), date: d.get('date').toDate() })))
       .filter((r) => matches(m, r, where, () => false));
   }
 
@@ -376,6 +406,9 @@ export class Session {
       if (f.data) this.tx.set(f.ref, f.data);
       else this.tx.delete(f.ref);
     }
+    const touched = new Set([...this.writes.values()].filter((w) => w.before || w.after).map((w) => w.model.collection));
+    if (first.length) touched.add(FIRST_ATTENDANCE);
+    for (const c of touched) bumpVersion(this.db, this.tx, c);
   }
 }
 

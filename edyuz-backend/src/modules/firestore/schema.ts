@@ -38,7 +38,7 @@ export interface ModelInfo {
   hasId: boolean;
 }
 
-// DMMF @db.Date ni bermaydi. schema.spec.ts bu ro'yxat schema.prisma bilan mosligini tekshiradi.
+// DMMF @db.Date ni bermaydi. firestore.spec.ts bu ro'yxat schema.prisma bilan mosligini tekshiradi.
 export const DATE_ONLY_FIELDS = new Set(['Student.birthDate', 'GroupStudent.joinedAt', 'Attendance.date']);
 
 /** Oy bo'yicha qidirish uchun yashirin "YYYY-MM" maydoni yoziladigan ustunlar (qiymati kelajakda bo'lmaydi). */

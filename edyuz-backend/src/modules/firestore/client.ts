@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { Firestore } from '@google-cloud/firestore';
 import { decryptDeep, encryptArgs } from '../../common/crypto/field-crypto';
+import { ReadCache } from './cache';
 import { FirestoreValidationError, nextSeq, normalize, Row, truncDay } from './codec';
 import { compoundDocId, docIdOf, FieldInfo, modelInfo, ModelInfo, MODELS, SEQ_KEY } from './schema';
 import { clone, dbError, Session } from './session';
@@ -309,7 +310,10 @@ const delegateName = (model: string) => model[0].toLowerCase() + model.slice(1);
 export class FirestoreClient {
   [delegate: string]: any;
 
+  private readonly cache: ReadCache;
+
   constructor(readonly firestore: Firestore) {
+    this.cache = new ReadCache(firestore);
     Object.assign(this, this.delegates());
   }
 
@@ -340,7 +344,7 @@ export class FirestoreClient {
             ? (w: typeof work) => w(bound)
             : write
               ? (w: typeof work) => this.inTransaction(w)
-              : (w: typeof work) => w(new Session(this.firestore));
+              : (w: typeof work) => w(new Session(this.firestore, undefined, this.cache));
           return new Operation(standalone, work);
         };
       };
