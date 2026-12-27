@@ -35,6 +35,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { numVal } from '@/lib/format';
 import { exportToExcel } from '@/lib/excelExport';
+import PaymentCardModal from '@/components/PaymentCardModal';
 
 const CATEGORY_MAP: Record<string, { label: string; icon: any; color: string; bg: string }> = {
   rent: { label: 'Bino Ijarasi', icon: Building2, color: 'text-amber-600', bg: 'bg-amber-500/10 border-amber-500/20' },
@@ -79,6 +80,9 @@ export default function UnifiedFinancePage() {
   const [loadError, setLoadError] = useState('');
   const [studentQuery, setStudentQuery] = useState('');
   const [centerName, setCenterName] = useState('');
+  // To'lov kartasini faqat direktor o'zgartiradi; boshqalarda bo'sh qoladi va tugma ko'rinmaydi
+  const [cardCenterId, setCardCenterId] = useState('');
+  const [isCardModalOpen, setIsCardModalOpen] = useState(false);
 
   // Filtrlar (Kirim uchun)
   const [search, setSearch] = useState('');
@@ -151,7 +155,9 @@ export default function UnifiedFinancePage() {
         setActiveTab(tabParam);
       }
       try {
-        setCenterName(JSON.parse(localStorage.getItem('user') || '{}')?.centerName || '');
+        const user = JSON.parse(localStorage.getItem('user') || '{}');
+        setCenterName(user?.centerName || '');
+        if (user?.role === 'admin') setCardCenterId(user.centerId || '');
       } catch {
         /* user ma'lumoti yo'q */
       }
@@ -620,6 +626,14 @@ export default function UnifiedFinancePage() {
           <p className="text-sm text-slate-500 mt-1">Kirim, chiqim va qarzdorliklar</p>
         </div>
         <div className="flex flex-wrap gap-2.5">
+          {cardCenterId && (
+            <button
+              onClick={() => setIsCardModalOpen(true)}
+              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition"
+            >
+              <CreditCard size={16} /> To‘lov kartasi
+            </button>
+          )}
           <button
             onClick={exportPaymentsCSV}
             className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition"
@@ -640,6 +654,8 @@ export default function UnifiedFinancePage() {
           </button>
         </div>
       </div>
+
+      {isCardModalOpen && <PaymentCardModal centerId={cardCenterId} onClose={() => setIsCardModalOpen(false)} />}
 
       {loadError && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">

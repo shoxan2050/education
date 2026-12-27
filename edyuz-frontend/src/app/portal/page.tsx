@@ -5,6 +5,7 @@ import { numVal } from '@/lib/format';
 import { useSearchParams } from 'next/navigation';
 import axios from 'axios';
 import '@/lib/api'; // axios uchun API manzili va token sozlamalari
+import { formatCardNumber } from '@/lib/card';
 import { initPortalAuth, setPortalStudent } from '@/lib/portalAuth';
 import { 
   CalendarCheck, 
@@ -101,11 +102,9 @@ function PortalContent() {
   const [smsTimer, setSmsTimer] = useState(60);
   const [lastPaymentInfo, setLastPaymentInfo] = useState<any>(null);
 
-  // Karta raqamini formatlash (8600 0000 0000 0000)
+  // Karta raqamini formatlash
   const handleCardNumberChange = (val: string) => {
-    const raw = val.replace(/\D/g, '').slice(0, 16);
-    const formatted = raw.replace(/(\d{4})(?=\d)/g, '$1 ');
-    setInputCardNumber(formatted);
+    setInputCardNumber(formatCardNumber(val));
   };
 
   // Karta muddatini formatlash (MM/YY)
@@ -153,7 +152,7 @@ function PortalContent() {
       throw new Error('no-url');
     } catch (err: any) {
       alert(
-        'Onlayn karta to‘lovi hozircha ulanmagan. Iltimos, Click yoki Payme ilovasi orqali to‘lang yoki markaz kassasiga murojaat qiling.',
+        'Onlayn karta to‘lovi hozircha ulanmagan. Iltimos, markaz kassasida to‘lang yoki ma’muriyatdan boshqa to‘lov usulini so‘rang.',
       );
     } finally {
       setPayLoading(false);
@@ -193,9 +192,14 @@ function PortalContent() {
     };
   }, [clickPayUrl]);
 
+  // To'lov kartasi — o'quvchining o'z markazi kiritgan karta. Ma'lumot tanlangan o'quvchiniki bo'lmasa
+  // (almashtirish yoki yuklash xatosi) ko'rsatilmaydi: boshqa markaz kartasiga pul ketib qolmasin.
+  const center = studentData?.id === selectedStudentId ? studentData?.center : null;
+  const centerCard: string = center?.paymentCardNumber || '';
+
   const copyCardNumber = () => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText('8600060925939614');
+      navigator.clipboard.writeText(centerCard);
     }
     setCopiedCard(true);
     setTimeout(() => setCopiedCard(false), 2500);
@@ -571,45 +575,47 @@ function PortalContent() {
                 <div className="absolute top-0 right-0 p-2 opacity-10">
                   <QrCode size={80} />
                 </div>
-                <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2 relative z-10"><CreditCard size={18} className="text-[#00AEEF]"/> To'lov uchun QR-Kod</h4>
-                <p className="text-[11px] text-slate-600 relative z-10">
-                  {clickQr
-                    ? 'QR kodni telefon kamerasi yoki Click ilovasi bilan skaner qiling — Click ochiladi, o‘quvchi ma’lumotlari o‘zi to‘ladi. To‘lov balansga avtomatik yoziladi.'
-                    : 'QR kodni Click ilovasi bilan skaner qiling — to‘lov oynasi ochiladi. QR ishlamasa, pastdagi karta raqamiga pul o‘tkazing.'}
-                </p>
+                <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2 relative z-10"><CreditCard size={18} className="text-[#00AEEF]"/> {clickQr ? "To'lov uchun QR-Kod" : "To'lov ma'lumotlari"}</h4>
+                {clickQr && (
+                  <p className="text-[11px] text-slate-600 relative z-10">
+                    QR kodni telefon kamerasi yoki Click ilovasi bilan skaner qiling — Click ochiladi, o‘quvchi ma’lumotlari o‘zi to‘ladi. To‘lov balansga avtomatik yoziladi.
+                  </p>
+                )}
                 
-                {/* QR KOD RASMI */}
+                {/* QR KOD RASMI: faqat Click merchant ulanganda (o'quvchiga bog'langan havola) */}
+                {clickQr && (
                 <div className="p-2 bg-white rounded-2xl shadow-sm relative z-10 mx-auto max-w-[200px] border border-slate-200">
-                  {/* Markaz egasi bergan Click QR kodi (Click ilovasi bilan skanerlanadi) */}
                   <img
-                    src={clickQr || '/click-qr.svg'}
+                    src={clickQr}
                     alt="O‘quv markazining Click to‘lov QR kodi"
                     className="w-full h-auto object-contain rounded-xl"
                   />
                   <p className="text-center text-xs font-bold text-[#00AEEF] pb-1">
-                    Click orqali to‘lash{clickQr && debtAmount > 0 ? ` • ${debtAmount.toLocaleString('uz-UZ').replace(/,/g, ' ')} so‘m` : ''}
+                    Click orqali to‘lash{debtAmount > 0 ? ` • ${debtAmount.toLocaleString('uz-UZ').replace(/,/g, ' ')} so‘m` : ''}
                   </p>
                 </div>
+                )}
 
                 <p className="text-[11px] font-mono bg-white px-3 py-1.5 rounded-lg text-slate-600 relative z-10">
                   ID raqamingiz: <span className="font-bold text-slate-900">{selectedStudentId.split('-')[0]}</span>
                 </p>
 
-                {/* To'lov uchun Karta Raqami (Humo / UzCard) */}
+                {/* Markazning to'lov kartasi */}
+                {centerCard ? (
                 <div className="w-full bg-slate-50 border border-emerald-500/30 rounded-2xl p-3.5 space-y-2 relative z-10 shadow-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] uppercase tracking-wider font-bold text-emerald-600 flex items-center gap-1.5">
                       <CreditCard size={13} /> O'quv Markazi Rasmiy Kartasi
                     </span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
-                      UZCARD
+                      {getCardType(centerCard).name}
                     </span>
                   </div>
 
                   <div className="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-3 py-2.5">
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-bold text-sm sm:text-base text-slate-900 tracking-widest selection:bg-emerald-500">
-                        8600 0609 2593 9614
+                        {formatCardNumber(centerCard)}
                       </span>
                     </div>
                     <button
@@ -631,10 +637,22 @@ function PortalContent() {
                     </button>
                   </div>
 
+                  {center?.paymentCardHolder && (
+                    <p className="text-[11px] text-slate-600 text-left">
+                      Karta egasi: <span className="font-bold text-slate-900">{center.paymentCardHolder}</span>
+                    </p>
+                  )}
+
                   <p className="text-[10px] text-slate-500 text-left">
-                    <i>To'lov o'tkazishda izohga o'quvchi ID sini (<span className="text-white font-mono">{selectedStudentId.split('-')[0]}</span>) yoki to'liq ismini yozing.</i>
+                    <i>To'lov o'tkazishda izohga o'quvchi ID sini (<span className="text-slate-900 font-mono">{selectedStudentId.split('-')[0]}</span>) yoki to'liq ismini yozing.</i>
                   </p>
                 </div>
+                ) : (
+                  <div className="w-full bg-amber-50 border border-amber-300 rounded-2xl p-3.5 text-xs text-amber-800 text-left relative z-10">
+                    <p className="font-bold">O‘quv markazi to‘lov kartasini hali kiritmagan.</p>
+                    <p className="mt-1">Pul o‘tkazishdan oldin markaz ma’muriyatidan to‘lov ma’lumotlarini so‘rang yoki markaz kassasida to‘lang.</p>
+                  </div>
+                )}
 
                 {/* ASOSIY: Saytda Karta Orqali To'lov Tugmasi (Ekvayring) */}
                 <button
@@ -653,22 +671,26 @@ function PortalContent() {
                 </button>
 
                 <div className="flex gap-2 w-full pt-1 relative z-10">
+                  {(clickPayUrl || centerCard) && (
                   <a 
-                    href={clickPayUrl || 'https://my.click.uz/pay?card=8600060925939614'}
+                    href={clickPayUrl || `https://my.click.uz/pay?card=${centerCard}`}
                     target="_blank"
                     rel="noreferrer"
                     className="flex-1 bg-[#00AEEF] hover:bg-[#0096cc] text-slate-900 font-bold py-2.5 rounded-xl text-[11px] flex items-center justify-center gap-1.5 transition shadow-sm"
                   >
                     Click Ilovasi
                   </a>
+                  )}
+                  {centerCard && (
                   <a 
-                    href="https://payme.uz/fallback/transfer/8600060925939614"
+                    href={`https://payme.uz/fallback/transfer/${centerCard}`}
                     target="_blank"
                     rel="noreferrer"
                     className="flex-1 text-white font-bold py-2.5 rounded-xl text-[11px] flex items-center justify-center gap-1.5 transition shadow-sm bg-teal-600 hover:bg-teal-500"
                   >
                     Payme Ilovasi
                   </a>
+                  )}
                 </div></div>
 
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mt-4">
@@ -855,11 +877,6 @@ function PortalContent() {
                   himoyalangan sahifasida kiritasiz.
                 </p>
 
-                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 text-[10px] text-slate-500 flex items-center justify-between">
-                  <span>Qabul qiluvchi markaz kartasi:</span>
-                  <span className="font-mono font-bold text-emerald-600">8600 0609 2593 9614</span>
-                </div>
-
                 <button 
                   type="submit"
                   disabled={payLoading}
@@ -949,10 +966,6 @@ function PortalContent() {
                   <div className="flex justify-between">
                     <span className="text-slate-500">To‘lovchi:</span>
                     <span className="text-slate-900">{lastPaymentInfo?.card}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Qabul qiluvchi:</span>
-                    <span className="text-emerald-700 font-bold">8600 0609 2593 9614 (UzCard)</span>
                   </div>
                   <div className="flex justify-between pt-1 border-t border-slate-200">
                     <span className="text-slate-500">Holat:</span>

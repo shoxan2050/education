@@ -91,7 +91,7 @@ npm run start:prod
 - `POST /centers` - Yangi markaz qo'shish (faqat SUPER_ADMIN)
 - `GET /centers` - Markazlar ro'yxati
 - `GET /centers/:id` - Markaz tafsilotlari
-- `PATCH /centers/:id` - Markazni tahrirlash
+- `PATCH /centers/:id` - Markazni tahrirlash (nomi, rasmi, ota-onalar portalidagi to'lov kartasi)
 - `DELETE /centers/:id` - Markazni o'chirish
 
 ### Foydalanuvchilar (`/api/v1/users`)
