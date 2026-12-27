@@ -38,3 +38,6 @@ Thumbs.db
 *.csv
 .env*
 !.env.example
+
+# O'rnatish fleshkasi uchun parol hash'i (server/usb/README.md)
+*.hash
