@@ -16,6 +16,13 @@ autoinstall:
         dhcp4: true
   # Disk: fleshka/USB disklarga tegmaslik uchun o'rnatish oldidan ichki (USB bo'lmagan) eng katta disk tanlanadi
   early-commands:
+    # Parol hash'i fleshka ildizidagi faylda bo'lishi shart; yo'q yoki noto'g'ri bo'lsa diskka tegmasdan to'xtaydi
+    - |
+      HASH=$(tr -d '\r\n' < /cdrom/eduyuz-password.hash) || HASH=""
+      if ! printf '%s\n' "$HASH" | grep -Eq '^[$]6[$][./A-Za-z0-9]{1,16}[$][./A-Za-z0-9]{86}$'; then
+        echo "eduyuz-password.hash topilmadi yoki noto'g'ri — o'rnatish to'xtatildi (server/usb/README.md)"; exit 1
+      fi
+      sed -i "s#__PASSWORD_HASH__#$HASH#" /autoinstall.yaml
     - |
       BEST=""; BESTSIZE=0
       for d in /sys/block/sd* /sys/block/nvme*n1 /sys/block/vd* /sys/block/hd*; do
@@ -36,8 +43,8 @@ autoinstall:
     hostname: eduyuz
     username: eduyuz
     realname: EduYuz Server
-    # Parol alohida beriladi; o'rnatilgandan keyin "passwd" bilan almashtiring
-    password: "$6$i2Z0QAQYR5RvoSmy$ys4Z4HKqNUFe5CbcKTbiDpcjEtSunWAxDKe2/Ossa2HbSW61Z2/WY0Qg/C6DWlxVUOCDpeECocYMyTYWBAK0K1"
+    # Parol hash'i bu yerga YOZILMAYDI: o'rnatish paytida fleshkadagi "eduyuz-password.hash" faylidan olinadi (README.md)
+    password: "__PASSWORD_HASH__"
   ssh:
     install-server: true
     allow-pw: true
