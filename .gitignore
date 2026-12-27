@@ -38,3 +38,6 @@ Thumbs.db
 *.csv
 .env*
 !.env.example
+
+# Netlify yig'ish papkasi
+.netlify/

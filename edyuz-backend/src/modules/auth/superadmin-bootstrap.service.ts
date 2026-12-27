@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { RoleType } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { isServerless, runInBackground } from '../../common/runtime';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -16,9 +17,10 @@ export class SuperadminBootstrapService implements OnApplicationBootstrap {
   constructor(private prisma: PrismaService) {}
 
   onApplicationBootstrap() {
-    // Vercel'da birinchi so'rov bu tekshiruvni (bazaga so'rov + parol xeshi) kutmasligi uchun fonda bajariladi
+    // Serverless'da (Vercel, Netlify) birinchi so'rov bu tekshiruvni (bazaga so'rov + parol xeshi) kutmasligi uchun fonda bajariladi
     const job = this.ensureSuperadmin().catch((e) => this.logger.warn(`Superadmin tekshiruvida xato: ${e?.message}`));
-    return process.env.VERCEL ? undefined : job;
+    if (!isServerless()) return job;
+    runInBackground(job);
   }
 
   async ensureSuperadmin() {
@@ -45,20 +47,22 @@ export class SuperadminBootstrapService implements OnApplicationBootstrap {
         this.logger.log(`Superadmin (${phone}) paroli/holati SUPERADMIN_PASSWORD bo'yicha yangilandi`);
         return;
       }
-      const center = await this.prisma.center.findFirst({ orderBy: { createdAt: 'asc' } });
-      if (!center) {
-        this.logger.warn('Superadmin yaratib bo\'lmadi: bazada hali o\'quv markazi yo\'q');
-        return;
-      }
-      await this.prisma.user.create({
-        data: {
-          centerId: center.id,
-          fullName: 'Asosiy Administrator',
-          phone,
-          passwordHash: await bcrypt.hash(password, 10),
-          role: RoleType.superadmin,
-          isActive: true,
-        },
+      const passwordHash = await bcrypt.hash(password, 10);
+      const existing = await this.prisma.center.findFirst({ orderBy: { createdAt: 'asc' } });
+      // Yangi (bo'sh) baza: superadmin biror markazga bog'lanishi shart, shuning uchun birinchi markaz ham yaratiladi.
+      // Ikkalasi bitta tranzaksiyada: server ikki nusxada ishga tushsa ham ortiqcha markaz qolmaydi (telefon yagona).
+      await this.prisma.$transaction(async (tx) => {
+        const center = existing || (await tx.center.create({ data: { name: 'EduYuz', phone, subscriptionStatus: 'active' } }));
+        await tx.user.create({
+          data: {
+            centerId: center.id,
+            fullName: 'Asosiy Administrator',
+            phone,
+            passwordHash,
+            role: RoleType.superadmin,
+            isActive: true,
+          },
+        });
       });
       this.logger.log(`Superadmin (${phone}) yaratildi`);
     } catch (e: any) {
