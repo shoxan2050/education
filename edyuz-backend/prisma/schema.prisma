@@ -1,0 +1,483 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider      = "prisma-client-js"
+  // native: Render/Docker/kompyuter; rhel-openssl-3.0.x: Vercel serverless (Amazon Linux 2023)
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+enum RoleType {
+  superadmin
+  admin
+  teacher
+}
+
+enum StudentStatus {
+  active
+  inactive // kursni tugatgan
+  dropped // kelmagan (o'qishni tashlagan)
+}
+
+enum AttendanceStatus {
+  present
+  absent
+  late
+}
+
+enum PaymentType {
+  cash
+  card
+  click
+  payme
+}
+
+enum ExpenseCategory {
+  rent
+  salary
+  utilities
+  marketing
+  equipment
+  stationery
+  tax
+  other
+}
+
+model Center {
+  id                 String   @id @default(uuid()) @db.VarChar(36)
+  name               String   @db.VarChar(150)
+  phone              String   @db.VarChar(20)
+  createdAt          DateTime @default(now()) @map("created_at")
+  trialEndsAt        DateTime? @map("trial_ends_at")
+  subscriptionStatus String   @default("trial") @map("subscription_status") @db.VarChar(20) // 'trial', 'active', 'expired'
+  logoUrl            String?  @map("logo_url") @db.Text // markaz profil rasmi (kichraytirilgan data:image/...)
+
+  users    User[]
+  courses  Course[]
+  groups   Group[]
+  students Student[]
+  expenses Expense[]
+  announcements Announcement[]
+
+  @@map("centers")
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  centerId     String   @map("center_id") @db.VarChar(36)
+  fullName     String   @map("full_name") @db.VarChar(100)
+  phone        String   @unique @db.VarChar(20)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  role         RoleType @default(teacher)
+  specialty    String?  @db.VarChar(100)
+  salaryType   String   @default("percentage") @map("salary_type") @db.VarChar(20)
+  salaryRate   Decimal  @default(50.0) @map("salary_rate") @db.Decimal(12, 2)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  // 2 bosqichli kirish (ixtiyoriy): kod xodimning Telegram'iga yuboriladi
+  telegramChatId   BigInt?  @map("telegram_chat_id")
+  twoFactorEnabled Boolean  @default(false) @map("two_factor_enabled")
+
+  center         Center          @relation(fields: [centerId], references: [id], onDelete: Cascade)
+  groups         Group[]
+  attendances    Attendance[]
+  salaryPayments SalaryPayment[]
+
+  @@index([centerId])
+  @@map("users")
+}
+
+// Bir martalik kod (OTP) urinishlari: kirish va 2 bosqichli kirishni yoqishni tasdiqlash uchun
+model LoginChallenge {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  userId    String   @map("user_id") @db.VarChar(36)
+  purpose   String   @db.VarChar(10) // 'login' | 'enable'
+  codeHash  String   @map("code_hash") @db.VarChar(64)
+  attempts  Int      @default(0)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("login_challenges")
+}
+
+model Course {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  centerId  String   @map("center_id") @db.VarChar(36)
+  title     String   @db.VarChar(100)
+  price     Decimal  @default(0) @db.Decimal(12, 2)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  center Center  @relation(fields: [centerId], references: [id], onDelete: Cascade)
+  groups Group[]
+
+  @@map("courses")
+}
+
+model Group {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  centerId  String   @map("center_id") @db.VarChar(36)
+  courseId  String   @map("course_id") @db.VarChar(36)
+  teacherId String   @map("teacher_id") @db.VarChar(36)
+  name      String   @db.VarChar(100)
+  days      Json
+  startTime String   @map("start_time") @db.VarChar(5) // HH:mm format
+  endTime   String   @map("end_time") @db.VarChar(5) // HH:mm format
+  createdAt DateTime @default(now()) @map("created_at")
+  // Kursi tugagan guruh arxivga olinadi (o'chirilmaydi): ro'yxat va jadvalda ko'rinmaydi
+  archivedAt DateTime? @map("archived_at")
+  // Dars o'tadigan xona (masalan: "Cambridge xonasi"); dars jadvalida xonalar bo'yicha ustunlar chiqadi
+  room      String?  @db.VarChar(60)
+  // Avtomatik eslatma oxirgi yuborilgan vaqt (masalan "12-04@09", Toshkent) — qayta yuborilmasin
+  lastStartNotifiedOn String? @map("last_start_notified_on") @db.VarChar(10)
+
+  center      Center         @relation(fields: [centerId], references: [id], onDelete: Cascade)
+  course      Course         @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  teacher     User           @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  students    GroupStudent[]
+  attendances Attendance[]
+  lessons     Lesson[]
+
+  @@index([centerId])
+  @@map("groups")
+}
+
+model Student {
+  id           String        @id @default(uuid()) @db.VarChar(36)
+  centerId     String        @map("center_id") @db.VarChar(36)
+  fullName     String        @map("full_name") @db.VarChar(100)
+  middleName   String?       @map("middle_name") @db.Text // Otasining ismi (shifrlangan saqlanadi)
+  phone        String?       @db.VarChar(20)
+  parentPhone  String        @map("parent_phone") @db.VarChar(20)
+  parentChatId BigInt?       @map("parent_chat_id")
+  balance      Decimal       @default(0) @db.Decimal(12, 2)
+  coins        Int           @default(0)
+  points       Int           @default(0)
+  status       StudentStatus @default(active)
+  // Shaxsiy ma'lumotlar (ixtiyoriy)
+  passport     String?       @db.Text // seriya va raqam (shifrlangan saqlanadi)
+  birthDate    DateTime?     @map("birth_date") @db.Date
+  address      String?       @db.Text // shifrlangan saqlanadi
+  notes        String?       @db.Text // Izoh (ichki, faqat xodimlar uchun)
+  // Turi: 'oquvchi' (maktab yoshidagi) yoki 'talaba'
+  kind         String        @default("oquvchi") @db.VarChar(20)
+  // Oylik to'lovdan chegirma, foizda (0–100)
+  discount     Int           @default(0) @map("discount_percent")
+  // Oylik to'lovdan qat'iy summa chegirma (so'm)
+  discountAmount Int         @default(0) @map("discount_amount")
+  // Yo'nalish (fan): IT, Ingliz tili (Beginner), Ingliz tili (CEFR), Robototexnika, Boshqa
+  direction    String?       @db.VarChar(50)
+  createdAt    DateTime      @default(now()) @map("created_at")
+
+  center           Center               @relation(fields: [centerId], references: [id], onDelete: Cascade)
+  groups           GroupStudent[]
+  attendances      Attendance[]
+  payments         Payment[]
+  submissions      HomeworkSubmission[]
+  certificates     Certificate[]
+  coinTransactions CoinTransaction[]
+  quizResults      QuizResult[]
+  lessonProgress   LessonProgress[]
+
+  @@index([centerId])
+  @@map("students")
+}
+
+model GroupStudent {
+  groupId   String   @map("group_id") @db.VarChar(36)
+  studentId String   @map("student_id") @db.VarChar(36)
+  joinedAt  DateTime @default(now()) @map("joined_at") @db.Date
+
+  group   Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, studentId])
+  @@map("group_students")
+}
+
+model Attendance {
+  id        String           @id @default(uuid()) @db.VarChar(36)
+  groupId   String           @map("group_id") @db.VarChar(36)
+  studentId String           @map("student_id") @db.VarChar(36)
+  date      DateTime         @default(now()) @db.Date
+  status    AttendanceStatus
+  reason    String?          @db.VarChar(200) // "Kelmadi" bo'lsa — sababi (kasal, oilaviy va h.k.)
+  markedBy  String?          @map("marked_by") @db.VarChar(36)
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  group   Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  marker  User?   @relation(fields: [markedBy], references: [id], onDelete: SetNull)
+
+  @@unique([groupId, studentId, date])
+  @@index([groupId, date])
+  @@map("attendance")
+}
+
+model Payment {
+  id            String      @id @default(uuid()) @db.VarChar(36)
+  studentId     String      @map("student_id") @db.VarChar(36)
+  amount        Decimal     @db.Decimal(12, 2)
+  paymentMethod PaymentType @map("payment_method")
+  paidAt        DateTime    @default(now()) @map("paid_at")
+  comment       String?     @db.Text
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@index([studentId])
+  @@map("payments")
+}
+
+enum SubmissionStatus {
+  pending
+  reviewed
+  rejected
+}
+
+model Lesson {
+  id         String   @id @default(uuid()) @db.VarChar(36)
+  groupId    String   @map("group_id") @db.VarChar(36)
+  title      String   @db.VarChar(150)
+  content    String?  @db.Text
+  videoUrl   String?  @map("video_url") @db.VarChar(255)
+  fileUrl    String?  @map("file_url") @db.VarChar(255)
+  orderIndex Int      @default(1) @map("order_index")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  group     Group            @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  homeworks Homework[]
+  quiz      Quiz?
+  progress  LessonProgress[]
+
+  @@index([groupId])
+  @@map("lessons")
+}
+
+model Homework {
+  id          String    @id @default(uuid()) @db.VarChar(36)
+  lessonId    String    @map("lesson_id") @db.VarChar(36)
+  title       String    @db.VarChar(150)
+  description String    @db.Text
+  deadline    DateTime?
+  maxScore    Int       @default(100) @map("max_score")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  lesson      Lesson               @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  submissions HomeworkSubmission[]
+
+  @@index([lessonId])
+  @@map("homeworks")
+}
+
+model HomeworkSubmission {
+  id          String           @id @default(uuid()) @db.VarChar(36)
+  homeworkId  String           @map("homework_id") @db.VarChar(36)
+  studentId   String           @map("student_id") @db.VarChar(36)
+  content     String           @db.Text
+  fileUrl     String?          @map("file_url") @db.VarChar(255)
+  score       Int?
+  feedback    String?          @db.Text
+  status      SubmissionStatus @default(pending)
+  submittedAt DateTime         @default(now()) @map("submitted_at")
+  reviewedAt  DateTime?        @map("reviewed_at")
+
+  homework Homework @relation(fields: [homeworkId], references: [id], onDelete: Cascade)
+  student  Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([homeworkId, studentId])
+  @@index([homeworkId])
+  @@index([studentId])
+  @@map("homework_submissions")
+}
+
+model CoinTransaction {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  studentId String   @map("student_id") @db.VarChar(36)
+  amount    Int
+  reason    String   @db.VarChar(150)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId])
+  @@map("coin_transactions")
+}
+
+// O'quvchi ma'lumotlarining zaxira nusxasi (Arxiv bo'limi uchun).
+// O'quvchi qo'shilganda va o'zgarganda avtomatik yangilanadi; o'quvchi o'chirilsa ham bu yozuv qoladi.
+// Student bilan bog'lanmagan, shuning uchun o'chirishda kaskad bilan yo'qolmaydi.
+model StudentBackup {
+  studentId String    @id @map("student_id") @db.VarChar(36)
+  centerId  String    @map("center_id") @db.VarChar(36)
+  data      Json
+  deletedAt DateTime? @map("deleted_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  @@index([centerId])
+  @@map("student_backups")
+}
+
+model Certificate {
+  id                String   @id @default(uuid()) @db.VarChar(36)
+  certificateNumber String   @unique @map("certificate_number") @db.VarChar(50)
+  studentId         String   @map("student_id") @db.VarChar(36)
+  courseTitle       String   @map("course_title") @db.VarChar(150)
+  grade             String   @default("A+") @db.VarChar(10)
+  issuedAt          DateTime @default(now()) @map("issued_at")
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId])
+  @@map("certificates")
+}
+
+model SalaryPayment {
+  id            String      @id @default(uuid()) @db.VarChar(36)
+  teacherId     String      @map("teacher_id") @db.VarChar(36)
+  amount        Decimal     @db.Decimal(12, 2)
+  periodMonth   String      @map("period_month") @db.VarChar(20)
+  paymentMethod PaymentType @default(cash) @map("payment_method")
+  paidAt        DateTime    @default(now()) @map("paid_at")
+  comment       String?     @db.Text
+
+  teacher User @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@index([teacherId])
+  @@map("salary_payments")
+}
+
+model Expense {
+  id            String          @id @default(uuid()) @db.VarChar(36)
+  centerId      String          @map("center_id") @db.VarChar(36)
+  title         String          @db.VarChar(150)
+  amount        Decimal         @db.Decimal(12, 2)
+  category      ExpenseCategory @default(other)
+  paymentMethod PaymentType     @default(cash) @map("payment_method")
+  paidAt        DateTime        @default(now()) @map("paid_at")
+  comment       String?         @db.Text
+
+  center Center @relation(fields: [centerId], references: [id], onDelete: Cascade)
+
+  @@index([centerId])
+  @@index([category])
+  @@map("expenses")
+}
+
+model SmsLog {
+  id      String   @id @default(uuid()) @db.VarChar(36)
+  phone   String   @db.VarChar(20)
+  message String   @db.Text
+  status  String   @default("sent") @db.VarChar(20)
+  sentAt  DateTime @default(now()) @map("sent_at")
+
+  @@map("sms_logs")
+}
+
+model Quiz {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  lessonId  String   @unique @map("lesson_id") @db.VarChar(36)
+  title     String   @db.VarChar(150)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  lesson    Lesson         @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  questions QuizQuestion[]
+  results   QuizResult[]
+
+  @@map("quizzes")
+}
+
+model QuizQuestion {
+  id           String @id @default(uuid()) @db.VarChar(36)
+  quizId       String @map("quiz_id") @db.VarChar(36)
+  question     String @db.Text
+  options      Json // Array of strings
+  correctIndex Int    @map("correct_index")
+  points       Int    @default(10)
+
+  quiz Quiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+
+  @@index([quizId])
+  @@map("quiz_questions")
+}
+
+model QuizResult {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  quizId    String   @map("quiz_id") @db.VarChar(36)
+  studentId String   @map("student_id") @db.VarChar(36)
+  score     Int
+  maxScore  Int      @map("max_score")
+  passed    Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  quiz    Quiz    @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([quizId, studentId])
+  @@map("quiz_results")
+}
+
+model LessonProgress {
+  id          String    @id @default(uuid()) @db.VarChar(36)
+  lessonId    String    @map("lesson_id") @db.VarChar(36)
+  studentId   String    @map("student_id") @db.VarChar(36)
+  isCompleted Boolean   @default(false) @map("is_completed")
+  completedAt DateTime? @map("completed_at")
+
+  lesson  Lesson  @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([lessonId, studentId])
+  @@map("lesson_progress")
+}
+
+// Platforma yangiliklari: superadmin yozadi, barcha o'quv markazlari bosh sahifada ko'radi
+model PlatformNews {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  title     String   @db.VarChar(150)
+  body      String   @db.Text
+  link      String?  @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("platform_news")
+}
+
+// Markaz e'lonlari (o'quvchi, ota-ona, o'qituvchilar uchun). Telegram orqali ota-onalarga yuborilishi mumkin.
+model Announcement {
+  id         String   @id @default(uuid()) @db.VarChar(36)
+  centerId   String   @map("center_id") @db.VarChar(36)
+  title      String   @db.VarChar(200)
+  content    String   @db.Text
+  target     String   @default("all") @db.VarChar(20) // all | students | parents | teachers
+  priority   String   @default("medium") @db.VarChar(10) // low | medium | high
+  isPinned   Boolean  @default(false) @map("is_pinned")
+  authorName String?  @map("author_name") @db.VarChar(100)
+  sentCount  Int      @default(0) @map("sent_count")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  center Center @relation(fields: [centerId], references: [id], onDelete: Cascade)
+
+  @@index([centerId])
+  @@map("announcements")
+}
+
+// Ota-onalarga yuborilgan xabarlar tarixi (dars boshlanishi, qarzdorlik) — kim, qachon, yetib bordimi
+model NotificationLog {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  centerId  String   @map("center_id") @db.VarChar(36)
+  groupId   String?  @map("group_id") @db.VarChar(36)
+  studentId String?  @map("student_id") @db.VarChar(36)
+  studentName String @map("student_name") @db.VarChar(100)
+  kind      String   @db.VarChar(20) // lesson_start | debt
+  source    String   @db.VarChar(10) // auto | manual
+  status    String   @db.VarChar(15) // sent | failed | no_telegram
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([groupId, createdAt])
+  @@index([centerId, createdAt])
+  @@map("notification_logs")
+}
