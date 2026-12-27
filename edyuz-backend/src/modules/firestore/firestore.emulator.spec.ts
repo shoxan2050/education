@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { FirestoreClient } from './client';
 import { openFirestore } from './firebase';
+import { Prisma } from '@prisma/client';
 import { Query } from '@google-cloud/firestore';
 import { isEncrypted } from '../../common/crypto/field-crypto';
 import { copyToFirestore } from '../../scripts/copy-to-firestore';
@@ -167,6 +168,8 @@ suite('FirestoreClient (emulyator)', () => {
       }
       await wipe();
       const pg: any = Object.fromEntries(Object.entries(tables).map(([k, rows]) => [k, { findMany: async () => rows.map((r) => ({ ...r })) }]));
+      const columns = Prisma.dmmf.datamodel.models.flatMap((m) => m.fields.map((f) => ({ t: m.dbName, c: f.dbName || f.name })));
+      pg.$queryRaw = async () => columns.filter((x) => x.c !== 'logo_url');
       return { pg, s, g };
     };
 

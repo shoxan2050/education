@@ -26,10 +26,16 @@ export async function copyToFirestore(pg: PrismaClient, db: Firestore, log: (s: 
   const uniques: Doc[] = [];
   const first = new Map<string, Row>();
 
+  const columns = new Set(
+    (await pg.$queryRaw<{ t: string; c: string }[]>`
+      SELECT table_name::text AS t, column_name::text AS c FROM information_schema.columns WHERE table_schema = current_schema()`
+    ).map((x) => `${x.t}.${x.c}`),
+  );
+
   for (const m of MODELS.values()) {
     const col = db.collection(m.collection);
     // orderBy yo'q: PostgreSQL qaytargan tartib _seq da saqlanadi
-    const rows: Row[] = await (pg as any)[m.name[0].toLowerCase() + m.name.slice(1)].findMany();
+    const rows: Row[] = await (pg as any)[m.name[0].toLowerCase() + m.name.slice(1)].findMany({ select: existingFields(m, columns) });
     if (m.fields.has('createdAt')) rows.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     const docs = rows.map((row, i) => {
       const id = docIdOf(m, row);
@@ -77,6 +83,17 @@ export async function copyToFirestore(pg: PrismaClient, db: Firestore, log: (s: 
   }
   log(`Tayyor: ${written} ta hujjat yozildi, sonlar eski baza bilan bir xil.`);
   return { total, written };
+}
+
+/** Eski bazaga oxirgi migratsiya qo'llanmagan bo'lsa, unda hali yo'q ixtiyoriy ustunlar bo'sh (null) deb ko'chiriladi */
+function existingFields(m: ModelInfo, columns: Set<string>): Record<string, true> {
+  const select: Record<string, true> = {};
+  for (const f of Prisma.dmmf.datamodel.models.find((x) => x.name === m.name).fields) {
+    if (f.kind === 'object') continue;
+    if (columns.has(`${m.collection}.${f.dbName || f.name}`)) select[f.name] = true;
+    else if (f.isRequired) throw new Error(`Eski bazada ${m.collection}.${f.dbName || f.name} ustuni yo'q: avval "npx prisma migrate deploy" ni bajaring`);
+  }
+  return select;
 }
 
 /** Firestore'da eski bazada yo'q markaz yoki foydalanuvchi bo'lsa, ikki xil baza aralashib ketmasligi uchun to'xtaydi */
