@@ -48,7 +48,8 @@ suite('FirestoreClient (emulyator)', () => {
     );
     expect(Number((await db.student.findUnique({ where: { id: s.id } })).balance)).toBe(8004);
     expect(await db.payment.count({ where: { studentId: s.id } })).toBe(8);
-  });
+    // Bitta o'quvchiga 8 ta to'lov bir lahzada: kutubxona to'qnashuvda 1+ soniya tasodifiy kutib qayta urinadi (o'lchangan: 3–7 s)
+  }, 30_000);
 
   it('tranzaksiya xato bilan tugasa hech narsa yozilmaydi', async () => {
     const s = await student();
