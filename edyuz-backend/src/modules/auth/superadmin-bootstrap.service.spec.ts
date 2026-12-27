@@ -5,7 +5,8 @@ import { SuperadminBootstrapService } from './superadmin-bootstrap.service';
 describe('SuperadminBootstrapService', () => {
   const make = (user: any) => ({
     user: { findUnique: jest.fn().mockResolvedValue(user), update: jest.fn(), create: jest.fn() },
-    center: { findFirst: jest.fn().mockResolvedValue({ id: 'c1' }) },
+    center: { findFirst: jest.fn().mockResolvedValue({ id: 'c1' }), create: jest.fn().mockResolvedValue({ id: 'yangi' }) },
+    $transaction(fn: any) { return fn(this); },
   });
   afterEach(() => { delete process.env.SUPERADMIN_PASSWORD; delete process.env.SUPERADMIN_PHONE; });
 
@@ -37,5 +38,14 @@ describe('SuperadminBootstrapService', () => {
     const p = make(null);
     await new SuperadminBootstrapService(p as any).ensureSuperadmin();
     expect(p.user.create.mock.calls[0][0].data).toMatchObject({ phone: '+998900000000', role: 'superadmin', centerId: 'c1' });
+  });
+
+  it("bo'sh bazada birinchi markazni ham yaratadi (yangi Firebase loyihasi)", async () => {
+    process.env.SUPERADMIN_PASSWORD = 'YangiParol123';
+    const p = make(null);
+    p.center.findFirst.mockResolvedValue(null);
+    await new SuperadminBootstrapService(p as any).ensureSuperadmin();
+    expect(p.center.create).toHaveBeenCalledTimes(1);
+    expect(p.user.create.mock.calls[0][0].data).toMatchObject({ role: 'superadmin', centerId: 'yangi' });
   });
 });

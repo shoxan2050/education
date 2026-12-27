@@ -16,10 +16,12 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
+    "copy:firestore": "nest build && node dist/src/scripts/copy-to-firestore.js",
     "test": "jest",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@google-cloud/firestore": "^9.4.1",
     "@nestjs/common": "^11.2.10",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.2.10",

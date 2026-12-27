@@ -39,6 +39,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
       } else {
         this.logger.error(`${request.method} ${request.url} -> Prisma ${exception.code}: ${exception.message}`);
       }
+    } else if ((exception as any)?.code === 8 || (exception as any)?.code === 'resource-exhausted') {
+      // Firestore RESOURCE_EXHAUSTED: bepul kunlik limit (50 000 o'qish / 20 000 yozish) tugagan
+      status = HttpStatus.SERVICE_UNAVAILABLE;
+      message = 'Bazaning kunlik bepul limiti tugadi. Limit har kuni yangilanadi yoki Firebase tarifini oshiring';
+      this.logger.error(`${request.method} ${request.url} -> Firestore limiti tugadi: ${(exception as Error).message}`);
     } else {
       // Ichki xato tafsilotlari (SQL, stack trace) mijozga yuborilmaydi — faqat logga yoziladi
       const err = exception as Error;

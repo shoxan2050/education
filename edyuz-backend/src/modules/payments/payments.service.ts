@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, timingSafeEqual } from 'crypto';
+import { netlifySiteUrl } from '../../common/runtime';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { PaymentType } from '@prisma/client';
@@ -588,7 +589,7 @@ export class PaymentsService {
     const consumerKey = this.configService.get<string>('ATMOS_CONSUMER_KEY');
     const consumerSecret = this.configService.get<string>('ATMOS_CONSUMER_SECRET');
     const storeId = this.configService.get<string>('ATMOS_STORE_ID');
-    const portalUrl = this.configService.get<string>('WEB_APP_URL') || 'https://eduyuz.uz';
+    const portalUrl = this.configService.get<string>('WEB_APP_URL') || netlifySiteUrl() || 'https://eduyuz.uz';
 
     // Kalitlar endi kodda emas, .env da. Sozlanmagan bo'lsa soxta havola qaytarilmaydi.
     if (!consumerKey || !consumerSecret || !storeId) {

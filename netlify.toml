@@ -1,0 +1,25 @@
+# Netlify: sayt (edyuz-frontend) va backend (edyuz-backend) bitta saytda, baza Firebase Firestore'da.
+# Kerakli kalitlar ro'yxati va sozlash tartibi: server/NETLIFY-FIREBASE.md
+
+[build]
+  base = "edyuz-frontend"
+  publish = ".next"
+  # Backend kompilyatsiya qilinadi, keyin sayt shu manzildagi /api/v1 ga ulanib yig'iladi.
+  # Preview nusxalar asosiy saytga emas, o'z backendiga murojaat qiladi.
+  command = """
+    (cd ../edyuz-backend && npm ci --include=dev && npx prisma generate && npm run build) &&
+    if [ "$CONTEXT" = "production" ]; then SITE="$URL"; else SITE="$DEPLOY_PRIME_URL"; fi &&
+    export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-$SITE/api/v1}" &&
+    sed -i "s#https://eduyuz.onrender.com/api/v1#$NEXT_PUBLIC_API_URL#" public/anketa.html &&
+    npm run build
+  """
+  # base berilganda Netlify faqat shu papka o'zgarishini kuzatadi; backend o'zgarganda ham yangilanishi kerak
+  ignore = "exit 1"
+
+[build.environment]
+  NODE_VERSION = "22"
+  # Telefon maxfiy emas va kodda namuna sifatida uchraydi: Netlify maxfiy qiymat qidiruvi deploy'ni to'xtatib qo'ymasin
+  SECRETS_SCAN_OMIT_KEYS = "SUPERADMIN_PHONE"
+
+[functions]
+  directory = "../edyuz-backend/netlify/functions"

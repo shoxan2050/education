@@ -1,9 +1,9 @@
+import { isServerless } from '../../common/runtime';
 import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import {
   decryptDeep,
-  encryptBackupData,
-  encryptWriteData,
+  encryptArgs,
   hasEncryptionKey,
   isEncrypted,
   SENSITIVE_FIELDS,
@@ -35,30 +35,11 @@ export function serverlessDatabaseUrl(raw: string | undefined, isServerless: boo
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   constructor() {
-    const url = serverlessDatabaseUrl(process.env.DATABASE_URL, !!process.env.VERCEL);
+    const url = serverlessDatabaseUrl(process.env.DATABASE_URL, isServerless());
     super(url && url !== process.env.DATABASE_URL ? { datasources: { db: { url } } } : undefined);
     // Maxfiy maydonlar (pasport, manzil, izoh) bazaga shifrlanib yoziladi va o'qilganda avtomatik ochiladi.
     this.$use(async (params, next) => {
-      const model = params.model as string | undefined;
-      const a: any = params.args;
-      if (model && a) {
-        if (SENSITIVE_FIELDS[model]) {
-          if (params.action === 'create' || params.action === 'update' || params.action === 'updateMany') {
-            encryptWriteData(model, a.data);
-          } else if (params.action === 'createMany') {
-            for (const d of Array.isArray(a.data) ? a.data : [a.data]) encryptWriteData(model, d);
-          } else if (params.action === 'upsert') {
-            encryptWriteData(model, a.create);
-            encryptWriteData(model, a.update);
-          }
-        } else if (model === 'StudentBackup') {
-          if (params.action === 'create' || params.action === 'update') encryptBackupData(a.data?.data);
-          else if (params.action === 'upsert') {
-            encryptBackupData(a.create?.data);
-            encryptBackupData(a.update?.data);
-          }
-        }
-      }
+      encryptArgs(params.model, params.action, params.args);
       const result = await next(params);
       return decryptDeep(result);
     });
@@ -68,7 +49,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$connect();
     // Kalit sozlangan bo'lsa, eski (shifrlanmagan) yozuvlar fonda bir martalik shifrlanadi
     // Vercel'da har "sovuq" ishga tushishda takrorlanmaydi (ulanishlarni band qiladi); bu ish Render'da bajarilgan.
-    if (hasEncryptionKey() && !process.env.VERCEL) this.encryptExisting().catch((e) => console.error('Eski ma\'lumotlarni shifrlashda xato:', e));
+    if (hasEncryptionKey() && !isServerless()) this.encryptExisting().catch((e) => console.error('Eski ma\'lumotlarni shifrlashda xato:', e));
   }
 
   // Idempotent: faqat hali shifrlanmagan qatorlarga tegadi, shuning uchun qayta ishga tushirish xavfsiz.
@@ -101,6 +82,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       }
     }
     return total;
+  }
+
+  /** Holat tekshiruvi (health): bazaga eng kichik so'rov */
+  async ping(): Promise<void> {
+    await this.$queryRaw`SELECT 1`;
   }
 
   async onModuleDestroy() {

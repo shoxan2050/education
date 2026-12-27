@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { createHash, timingSafeEqual } from 'crypto';
 import { ConfigService } from '@nestjs/config';
+import { isPreviewDeploy, isServerless, netlifySiteUrl, runInBackground, serverUrl } from '../../common/runtime';
 import { PrismaService } from '../prisma/prisma.service';
 import { AiService } from '../ai/ai.service';
 import { parseStaffLinkToken } from '../auth/staff-link.util';
@@ -51,13 +52,13 @@ export class TelegramService implements OnModuleInit {
       this.logger.warn(
         '⚠️ TELEGRAM_BOT_TOKEN sozlanmagan. Telegram xabarlar simulyatsiya (console) rejimida ishlaydi.',
       );
-    } else if (process.env.VERCEL && process.env.VERCEL_ENV !== 'production') {
-      // Vercel preview (sinov) nusxalari botni asosiy serverdan tortib olmasligi kerak
-      this.logger.log('Vercel preview muhiti: Telegram bot ulanmaydi (faqat xabar yuborish ishlaydi).');
-    } else if (process.env.VERCEL) {
-      // Vercel'da server har "uyg'onganda" birinchi so'rov shu tekshiruvni kutmasligi uchun fonda bajariladi
+    } else if (isPreviewDeploy()) {
+      // Preview (sinov) nusxalari botni asosiy serverdan tortib olmasligi kerak
+      this.logger.log('Preview muhiti: Telegram bot ulanmaydi (faqat xabar yuborish ishlaydi).');
+    } else if (isServerless()) {
+      // Serverless'da (Vercel, Netlify) server har "uyg'onganda" birinchi so'rov shu tekshiruvni kutmasligi uchun fonda bajariladi
       // (webhook allaqachon o'rnatilgan bo'ladi, bu faqat tekshiruv).
-      this.connect().catch((e) => this.logger.warn(`Telegram ulanishini tekshirishda xato: ${e?.message}`));
+      runInBackground(this.connect().catch((e) => this.logger.warn(`Telegram ulanishini tekshirishda xato: ${e?.message}`)));
     } else {
       await this.connect();
       this.logger.log('🤖 EduYuz 2.0 Super Telegram Bot muvaffaqiyatli ulandi!');
@@ -67,15 +68,12 @@ export class TelegramService implements OnModuleInit {
   // Webhook manzili. Render bepul tarifida server 15 daqiqa so'rov kelmasa uxlab qoladi:
   // polling (getUpdates) ham to'xtaydi va bot javob bermay qoladi. Webhook'da esa Telegram
   // xabarni serverga o'zi yuboradi va uxlab qolgan serverni uyg'otadi.
-  // TELEGRAM_WEBHOOK_URL berilmasa, Render beradigan RENDER_EXTERNAL_URL ishlatiladi.
+  // TELEGRAM_WEBHOOK_URL berilmasa, hosting beradigan manzil ishlatiladi (Render, Vercel, Netlify).
   private webhookUrl(): string | null {
     const explicit = this.configService.get<string>('TELEGRAM_WEBHOOK_URL')?.trim();
     if (explicit) return explicit;
-    const render = this.configService.get<string>('RENDER_EXTERNAL_URL')?.trim();
-    // Vercel: loyihaning asosiy (production) domeni, masalan "eduyuz-api.vercel.app"
-    const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
-    const base = render || (vercel ? `https://${vercel}` : '');
-    return base ? `${base.replace(/\/+$/, '')}/api/v1/telegram/webhook` : null;
+    const base = serverUrl();
+    return base ? `${base}/api/v1/telegram/webhook` : null;
   }
 
   // Telegram webhook so'rovlarini tekshirish uchun maxfiy kalit (bot tokenidan hosil qilinadi)
@@ -105,11 +103,11 @@ export class TelegramService implements OnModuleInit {
   // Webhook mumkin bo'lsa webhook, aks holda polling
   private async connect() {
     const url = this.webhookUrl();
-    // Vercel (serverless): har bir "sovuq" ishga tushishda webhook'ni qayta o'rnatmaslik uchun avval tekshiriladi.
+    // Serverless (Vercel, Netlify): har bir "sovuq" ishga tushishda webhook'ni qayta o'rnatmaslik uchun avval tekshiriladi.
     // Polling bu yerda ishlay olmaydi — server so'rovlar orasida to'xtatiladi.
-    if (process.env.VERCEL) {
+    if (isServerless()) {
       if (!url) {
-        this.logger.warn('Vercel: webhook manzili aniqlanmadi (TELEGRAM_WEBHOOK_URL bering). Bot xabar qabul qilmaydi.');
+        this.logger.warn('Serverless: webhook manzili aniqlanmadi (TELEGRAM_WEBHOOK_URL bering). Bot xabar qabul qilmaydi.');
         return;
       }
       try {
@@ -141,7 +139,7 @@ export class TelegramService implements OnModuleInit {
         this.logger.warn(`Webhook o'rnatishda xato: ${e.message}. Polling ishlatiladi.`);
       }
     }
-    if (process.env.VERCEL) return;
+    if (isServerless()) return;
     this.startPolling();
   }
 
@@ -425,7 +423,7 @@ Iltimos, o'quv markazi kassasiga yoki Click/Payme orqali to'lovni amalga oshiris
       msg.from?.username ||
       'Telegram Foydalanuvchi';
     const webAppUrl =
-      this.configService.get<string>('TELEGRAM_WEBAPP_URL') || 'https://eduyuz.uz';
+      this.configService.get<string>('TELEGRAM_WEBAPP_URL') || netlifySiteUrl() || 'https://eduyuz.uz';
 
     // Yangilangan 10-tugmali Super Menyu (Reply Keyboard)
     const quickReplyKeyboard = {

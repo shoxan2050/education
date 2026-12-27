@@ -111,3 +111,23 @@ export function encryptBackupData(data: any) {
     if (typeof data[f] === 'string') data[f] = encryptField(data[f]);
   }
 }
+
+/** Prisma amali argumentlaridagi maxfiy maydonlarni bazaga yozishdan oldin shifrlaydi (PostgreSQL ham, Firestore ham shundan foydalanadi). */
+export function encryptArgs(model: string | undefined, action: string, a: any) {
+  if (!model || !a) return;
+  const list = (v: any) => (Array.isArray(v) ? v : [v]);
+  if (SENSITIVE_FIELDS[model]) {
+    if (action === 'create' || action === 'update' || action === 'updateMany') encryptWriteData(model, a.data);
+    else if (action === 'createMany') for (const d of list(a.data)) encryptWriteData(model, d);
+    else if (action === 'upsert') {
+      encryptWriteData(model, a.create);
+      encryptWriteData(model, a.update);
+    }
+  } else if (model === 'StudentBackup') {
+    if (action === 'create' || action === 'update') encryptBackupData(a.data?.data);
+    else if (action === 'upsert') {
+      encryptBackupData(a.create?.data);
+      encryptBackupData(a.update?.data);
+    }
+  }
+}

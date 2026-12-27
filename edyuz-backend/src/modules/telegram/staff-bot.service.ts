@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, timingSafeEqual } from 'crypto';
+import { isPreviewDeploy, runInBackground, serverUrl } from '../../common/runtime';
 import { PrismaService } from '../prisma/prisma.service';
 import { TelegramService } from './telegram.service';
 import { parseStaffLinkToken } from '../auth/staff-link.util';
@@ -30,18 +31,18 @@ export class StaffBotService implements OnModuleInit {
 
   async onModuleInit() {
     if (!this.token) return;
-    // Vercel preview nusxalari botni asosiy serverdan tortib olmasligi uchun faqat production'da ulanadi
-    if (process.env.VERCEL && process.env.VERCEL_ENV !== 'production') return;
-    this.registerWebhook().catch((e) => this.logger.warn(`Xodimlar boti webhook'ini o'rnatib bo'lmadi: ${e?.message}`));
+    // Preview nusxalari botni asosiy serverdan tortib olmasligi uchun faqat production'da ulanadi
+    if (isPreviewDeploy()) return;
+    runInBackground(
+      this.registerWebhook().catch((e) => this.logger.warn(`Xodimlar boti webhook'ini o'rnatib bo'lmadi: ${e?.message}`)),
+    );
   }
 
   private webhookUrl(): string | null {
     const explicit = this.config.get<string>('STAFF_BOT_WEBHOOK_URL')?.trim();
     if (explicit) return explicit;
-    const render = this.config.get<string>('RENDER_EXTERNAL_URL')?.trim();
-    const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
-    const base = render || (vercel ? `https://${vercel}` : '');
-    return base ? `${base.replace(/\/+$/, '')}/api/v1/telegram/staff-webhook` : null;
+    const base = serverUrl();
+    return base ? `${base}/api/v1/telegram/staff-webhook` : null;
   }
 
   private secret(): string {
